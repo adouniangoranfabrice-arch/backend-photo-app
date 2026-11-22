@@ -31,6 +31,69 @@ _face_app = None
 _lock = threading.Lock()
 
 
+class _LightFaceApp:
+    """
+    Équivalent minimal de insightface.app.FaceAnalysis (même résultat),
+    qui ne charge QUE le détecteur et le modèle de reconnaissance.
+
+    FaceAnalysis ouvre tous les fichiers .onnx du pack, y compris le
+    modèle 3D « 1k3d68 » (137 Mo) qui ne nous sert pas : le pic mémoire
+    passe ainsi de ~515 Mo à ~140 Mo avec buffalo_s, ce qui tient dans
+    les 512 Mo de l'offre gratuite de Render.
+    """
+
+    def __init__(self, det_model, rec_model):
+        self.det_model = det_model
+        self.rec_model = rec_model
+
+    def get(self, img):
+        from insightface.app.common import Face
+
+        bboxes, kpss = self.det_model.detect(img, max_num=0, metric="default")
+        faces = []
+
+        for i in range(bboxes.shape[0]):
+            face = Face(
+                bbox=bboxes[i, 0:4],
+                kps=None if kpss is None else kpss[i],
+                det_score=bboxes[i, 4],
+            )
+            self.rec_model.get(img, face)  # calcule face.embedding
+            faces.append(face)
+
+        return faces
+
+
+def _load_light_app():
+    import glob
+
+    from insightface import model_zoo
+    from insightface.utils.storage import ensure_available
+
+    model_dir = ensure_available("models", FACE_MODEL_NAME, root="~/.insightface")
+    files = sorted(glob.glob(os.path.join(model_dir, "*.onnx")))
+
+    # Choix par nom de fichier : ouvrir un fichier pour lire son type coûte de la RAM
+    det_file = next(
+        (f for f in files if os.path.basename(f).startswith(("det_", "scrfd"))), None
+    )
+    rec_file = next(
+        (f for f in files if os.path.basename(f).startswith(("w600k", "glintr"))), None
+    )
+
+    if not det_file or not rec_file:
+        return None
+
+    providers = ["CPUExecutionProvider"]
+    det_model = model_zoo.get_model(det_file, providers=providers)
+    rec_model = model_zoo.get_model(rec_file, providers=providers)
+
+    det_model.prepare(-1, input_size=(640, 640), det_thresh=MIN_DETECTION_SCORE)
+    rec_model.prepare(-1)
+
+    return _LightFaceApp(det_model, rec_model)
+
+
 def get_face_app():
     """Charge le modèle une seule fois (thread-safe)."""
 
@@ -39,15 +102,20 @@ def get_face_app():
     if _face_app is None:
         with _lock:
             if _face_app is None:
-                from insightface.app import FaceAnalysis
+                app = _load_light_app()
 
-                app = FaceAnalysis(
-                    name=FACE_MODEL_NAME,
-                    # Seulement détection + reconnaissance : moins de RAM
-                    allowed_modules=["detection", "recognition"],
-                    providers=["CPUExecutionProvider"],
-                )
-                app.prepare(ctx_id=-1, det_size=(640, 640))
+                if app is None:
+                    # Pack de modèles inhabituel : chargement standard
+                    from insightface.app import FaceAnalysis
+
+                    app = FaceAnalysis(
+                        name=FACE_MODEL_NAME,
+                        allowed_modules=["detection", "recognition"],
+                        providers=["CPUExecutionProvider"],
+                    )
+                    app.prepare(ctx_id=-1, det_size=(640, 640))
+
+                print(f"[faces] Modèle « {FACE_MODEL_NAME} » chargé", flush=True)
                 _face_app = app
 
     return _face_app
