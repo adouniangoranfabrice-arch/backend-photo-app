@@ -67,7 +67,7 @@ ALLOWED_CONTENT_TYPES = {
     "image/webp"
 }
 
-MAX_FILE_SIZE = 10 * 1024 * 1024
+MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 Mo pour la photo de couverture
 
 def event_to_response(event: dict) -> dict:
 
@@ -190,7 +190,7 @@ async def create_event(
 
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="L'image ne doit pas dépasser 10 MB."
+                detail="L'image ne doit pas dépasser 20 Mo."
             )
 
         # Générer un nom unique

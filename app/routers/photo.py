@@ -29,6 +29,7 @@ from app.core.database import (
     faces_collection,
 )
 from app.services.face_service import index_photo_faces
+from app.services.image_service import fit_for_storage
 
 from app.dependencies.auth import require_role
 from app.models.users import UserRole
@@ -58,7 +59,7 @@ ALLOWED_EXTENSIONS = {
     ".webp",
 }
 
-MAX_FILE_SIZE = 30 * 1024 * 1024  # 10 MB
+MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 Mo par photo
 
 
 # ============================================================
@@ -284,8 +285,21 @@ async def upload_photos(
             if file_size > MAX_FILE_SIZE:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"{file.filename} dépasse la limite de 10 MB",
+                    detail=f"{file.filename} dépasse la limite de 20 Mo",
                 )
+
+            # 5 bis. Adapter aux limites de Cloudinary (10 Mo / 25 Mpx en offre
+            # gratuite) : seules les photos qui dépassent sont recompressées
+            try:
+                file_content, stored_type = await run_in_threadpool(
+                    fit_for_storage, file_content, file.content_type
+                )
+            except Exception:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Impossible de lire l'image {file.filename}",
+                )
+            file_size = len(file_content)
 
             # 6. Envoyer la photo vers Cloudinary
             try:
@@ -351,7 +365,7 @@ async def upload_photos(
                 "public_id": public_id,
                 "original_name": file.filename,
                 "file_size": file_size,
-                "mime_type": file.content_type,
+                "mime_type": stored_type,
                 "width": result.get("width"),
                 "height": result.get("height"),
                 "format": result.get("format"),

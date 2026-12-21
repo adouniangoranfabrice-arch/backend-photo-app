@@ -123,7 +123,24 @@ def get_face_app():
 
 def _decode_image(image_bytes: bytes) -> np.ndarray:
     image_array = np.frombuffer(image_bytes, dtype=np.uint8)
-    image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+
+    # Les gros fichiers (jusqu'à 20 Mo, soit ~50 mégapixels) sont décodés
+    # directement à taille réduite : décoder une photo de 50 Mpx en pleine
+    # taille prend ~150 Mo de RAM, de quoi dépasser les 512 Mo de Render.
+    # L'image est de toute façon ramenée à MAX_ANALYSIS_SIDE juste après.
+    if len(image_bytes) > 12 * 1024 * 1024:
+        flag = cv2.IMREAD_REDUCED_COLOR_4
+    elif len(image_bytes) > 5 * 1024 * 1024:
+        flag = cv2.IMREAD_REDUCED_COLOR_2
+    else:
+        flag = cv2.IMREAD_COLOR
+
+    image = cv2.imdecode(image_array, flag)
+
+    # Image trop petite une fois réduite (fichier lourd mais peu de pixels) :
+    # on la relit en taille normale
+    if image is not None and flag != cv2.IMREAD_COLOR and max(image.shape[:2]) < MAX_ANALYSIS_SIDE:
+        image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
 
     if image is None:
         raise ValueError("Impossible de lire l'image")
